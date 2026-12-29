@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Bot Signals</title>
+<style>
+:root{color-scheme:light;--bg:#e9eef0;--card:#fff;--ink:#102a33;--soft:#56707a;--buy:#087f6b;--sell:#b83264}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0c2029;--card:#143039;--ink:#e6f1f2;--soft:#93adb5;--buy:#35cfae;--sell:#ff7aa8}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:460px;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif;padding:calc(20px + env(safe-area-inset-top)) 16px calc(32px + env(safe-area-inset-bottom));font-variant-numeric:tabular-nums}
+h1{margin:0;font-size:2rem;letter-spacing:-.03em}
+h2{font-size:1.1rem;margin:28px 0 10px}
+#status,small{color:var(--soft)}
+article{background:var(--card);border-radius:14px;padding:16px;margin-top:12px;border-left:8px solid var(--buy)}
+article.SELL{border-color:var(--sell)}
+header{display:flex;justify-content:space-between;font-size:1.4rem;font-weight:750}
+header b{color:var(--buy)}
+.SELL header b{color:var(--sell)}
+dl{margin:12px 0 6px}
+dl div{display:flex;justify-content:space-between;border-top:1px dashed var(--soft);padding:7px 0}
+dd{margin:0;font-weight:650}
+input,button{font:inherit;width:100%;padding:14px;border-radius:10px;border:1px solid var(--soft);background:var(--card);color:var(--ink);margin-top:12px}
+button{background:var(--ink);color:var(--bg);font-weight:700}
+</style>
+</head>
+<body>
+<h1>Bot signals</h1>
+<p id="status">Enter your access code to see signals.</p>
+<div id="login">
+  <input id="code" type="password" placeholder="Access code" aria-label="Access code">
+  <button id="go">Show signals</button>
+</div>
+<div id="tools"><button id="analyse">Analyse NFP, CPI, PPI and FOMC</button><div id="reports"></div></div>
+<section id="news"></section>
+<main id="list"></main>
+<p><small>This bot trades without a stop loss at entry, so losses can be large, even your whole account. Signals are not financial advice.</small></p>
+<script>
+const $ = id => document.getElementById(id);
+let code = '';
+try { code = localStorage.getItem('code') || ''; } catch {}
+
+const card = s => `<article class="${s.side}">
+<header><span></span><b>${s.side === 'BUY' ? 'Buy' : 'Sell'}${s.pending ? ' stop (waiting)' : ''}</b></header>
+<dl>${[['Take profit', s.tp], ['Entry', s.entry], ['Stop loss', s.sl], [s.closedAt ? 'Last price seen' : 'Price now', s.price]]
+  .map(([k, v]) => `<div><dt>${k}</dt><dd>${v || 'Not set'}</dd></div>`).join('')}</dl>
+<small>${s.closedAt ? 'Closed ' + new Date(s.closedAt).toLocaleString() : 'First seen ' + new Date(s.time).toLocaleString()}</small></article>`;
+
+let analysis = null;
+function news() {
+  const box = $('news'), a = analysis;
+  box.replaceChildren();
+  if (!a) return;
+  const add = (tag, text) => { const el = document.createElement(tag); el.textContent = text; box.append(el); };
+  add('h2', 'Next news');
+  if (!a.releaseAt) return add('p', 'No upcoming release found.');
+  const left = Math.max(0, Math.floor((a.releaseAt - Date.now()) / 1000));
+  add('p', `${new Date(a.releaseAt).toLocaleString()} (in ${Math.floor(left / 86400)}d ${Math.floor(left / 3600) % 24}h ${Math.floor(left / 60) % 60}m ${left % 60}s)`);
+  a.events.forEach(e => add('p', `${e.name}: forecast ${e.forecast}, previous ${e.previous}`));
+  add('h2', { BUY: 'Bot plans to buy gold', SELL: 'Bot plans to sell gold', BOTH: 'Bot plans buy and sell stops', NONE: 'No trade planned' }[a.signal]);
+}
+setInterval(news, 1000);
+
+let showReports = false;
+function reports() {
+  const box = $('reports');
+  box.replaceChildren();
+  if (!showReports) return;
+  if (!analysis) {
+    box.textContent = $('login').hidden
+      ? 'No analysis received from MT5 yet. Check that XFundamentalEA and SignalBridge are both running.'
+      : 'Enter your access code first.';
+    return;
+  }
+  for (const r of analysis.reports || []) {
+    const c = document.createElement('article');
+    if (r.signal === 'SELL') c.className = 'SELL';
+    const add = (tag, text) => { const el = document.createElement(tag); el.textContent = text; c.append(el); };
+    add('h2', r.tag);
+    if (!r.releaseAt) add('p', 'No release found in the next 70 days.');
+    else {
+      add('p', new Date(r.releaseAt).toLocaleString());
+      r.events.forEach(e => add('p', `${e.name}: forecast ${e.forecast}, previous ${e.previous}`));
+      add('b', { BUY: 'Forecast points to buying gold', SELL: 'Forecast points to selling gold', NONE: 'No clear direction' }[r.signal]);
+    }
+    box.append(c);
+  }
+}
+$('analyse').onclick = () => { showReports = !showReports; reports(); };
+
+function section(title, items, empty) {
+  const box = document.createElement('section');
+  box.innerHTML = `<h2>${title}</h2>` + (items.map(card).join('') || `<p>${empty}</p>`);
+  box.querySelectorAll('header span').forEach((el, i) => el.textContent = items[i].symbol);
+  return box;
+}
+
+async function load() {
+  if (!code) return;
+  try {
+    const r = await fetch('/api/signals', { headers: { 'x-code': code } });
+    if (r.status === 401) {
+      code = ''; $('login').hidden = false; $('list').replaceChildren(); analysis = null; news(); reports();
+      $('status').textContent = 'That code didn’t work. Check it and try again.';
+      return;
+    }
+    if (!r.ok) throw new Error();
+    const d = await r.json();
+    $('login').hidden = true;
+    analysis = d.analysis; news(); reports();
+    try { localStorage.setItem('code', code); } catch {}
+    $('status').textContent = Date.now() - d.lastSeen < 60000
+      ? 'Bot is online'
+      : 'Bot is offline. Signals below may be out of date.';
+    $('list').replaceChildren(
+      section('Open now', d.open, 'No open signals. New ones appear here on their own.'),
+      section('Recently closed', d.closed, 'Nothing closed yet.'));
+  } catch {
+    $('status').textContent = 'Can’t reach the server. What you see may be out of date.';
+  }
+}
+$('go').onclick = () => { code = $('code').value.trim(); load(); };
+setInterval(load, 5000);
+load();
+</script>
+</body>
+</html>
