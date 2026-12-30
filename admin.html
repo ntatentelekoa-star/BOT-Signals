@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Access codes</title>
+<style>
+:root{color-scheme:light dark}
+body{margin:0 auto;max-width:460px;padding:20px 16px;font:16px/1.4 system-ui,sans-serif}
+input,button{font:inherit;padding:12px;border-radius:8px;border:1px solid gray}
+input{box-sizing:border-box;width:100%;margin-bottom:8px}
+li{border-top:1px solid gray;padding:12px 0;list-style:none}
+li button{margin:8px 8px 0 0;padding:8px 12px}
+ul{padding:0}
+code{font-size:1.3rem;font-weight:700}
+</style>
+</head>
+<body>
+<h1>Access codes</h1>
+<input id="key" type="password" placeholder="Admin password" aria-label="Admin password">
+<input id="email" type="email" placeholder="Customer email" aria-label="Customer email">
+<button id="create">Create code</button> <button id="show">Show codes</button>
+<p id="msg" role="status"></p>
+<ul id="list"></ul>
+<script>
+const $ = id => document.getElementById(id);
+async function call(body) {
+  try {
+    const r = await fetch('/api/admin', { method: body ? 'POST' : 'GET', headers: { 'x-admin': $('key').value }, body: body && JSON.stringify(body) });
+    if (!r.ok) { $('msg').textContent = r.status === 401 ? 'Wrong admin password.' : 'That didn’t work. Try again.'; return; }
+    draw(await r.json());
+  } catch { $('msg').textContent = 'Can’t reach the server.'; }
+}
+function draw(codes) {
+  const all = Object.entries(codes).sort((a, b) => b[1].created - a[1].created);
+  $('msg').textContent = `${all.length} code(s)`;
+  $('list').replaceChildren(...all.map(([code, c]) => {
+    const li = document.createElement('li');
+    const add = (tag, text, click) => { const el = document.createElement(tag); el.textContent = text; el.onclick = click || null; li.append(el); };
+    add('code', code);
+    add('div', `${c.email || 'No email (delete and recreate)'}: ${c.device ? 'in use' : 'not used yet'}`);
+    add('button', 'Copy', () => navigator.clipboard.writeText(code).then(() => $('msg').textContent = 'Copied ' + code, () => $('msg').textContent = 'Press and hold the code to copy it.'));
+    add('button', 'Reset device', () => call({ action: 'reset', code }));
+    let sure = false;
+    add('button', 'Delete', e => { if (sure) call({ action: 'delete', code }); else { sure = true; e.target.textContent = 'Tap again to delete'; } });
+    return li;
+  }));
+}
+$('create').onclick = () => {
+  if (!$('email').validity.valid || !$('email').value) { $('msg').textContent = 'Enter the customer’s email first.'; return; }
+  call({ action: 'create', email: $('email').value });
+};
+$('show').onclick = () => call();
+</script>
+</body>
+</html>
